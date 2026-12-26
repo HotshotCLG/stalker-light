@@ -1,0 +1,32 @@
+name: Build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - run: dotnet test tests/StalkerLight.Tests/StalkerLight.Tests.csproj -c Release
+      - run: dotnet publish src/StalkerLight/StalkerLight.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out
+      - run: Copy-Item "Make light copy.cmd" out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StalkerLight
+          path: |
+            out/StalkerLight.exe
+            out/Make light copy.cmd
+      # Actions > Build > Run workflow publishes the download for friends.
+      - name: Publish release
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "installer-${{ github.run_number }}" out/StalkerLight.exe --target "${{ github.sha }}" --latest --title "Stalker Light installer (build ${{ github.run_number }})" --notes "Download StalkerLight.exe and run it."
