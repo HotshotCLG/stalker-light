@@ -202,6 +202,41 @@ public sealed class RoundTripTests : IDisposable
         Assert.Equal("mine", Got("Anomaly/appdata/user.ltx"));
     }
 
+    [Fact]
+    public async Task NeedsTheMultiplayerSettingsUpdate()
+    {
+        Modlist("+MeeMaster - Multiplayer Settings", "+Base");
+        Put("GAMMA/mods/MeeMaster - Multiplayer Settings/gamedata/scripts/mp_settings.script", "plain");
+        await Assert.ThrowsAsync<LightException>(() => Pack());
+
+        Modlist("+ROMEO - Multiplayer Settings REDone", "+MeeMaster - Multiplayer Settings", "+Base");
+        Put("GAMMA/mods/ROMEO - Multiplayer Settings REDone/gamedata/scripts/mp_settings.script", "updated");
+        Put("GAMMA/mods/ROMEO - Multiplayer Settings REDone/gamedata/configs/text/eng/ui_st_mp_settings_redone.xml", "text");
+        await Pack();
+        await Install();
+        Assert.Equal("updated", Got("GAMMA/mods/ROMEO - Multiplayer Settings REDone/gamedata/scripts/mp_settings.script"));
+        Assert.StartsWith("+ROMEO - Multiplayer Settings REDone", Got("GAMMA/profiles/" + Profile + "/modlist.txt"));
+    }
+
+    [Fact]
+    public void FixesOnlyTheOldEnemyNumbers()
+    {
+        var path = At(Target, "GAMMA/overwrite/gamedata/configs/axr_options.ltx");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        static string Options(string[] pages, string game) => string.Concat(pages.Select((value, i) =>
+                $"        mp_settings/mps_p{i + 1}/mutant_pop    = {value}\r\n        mp_settings/mps_p{i + 1}/stalker_pop   = {value}\r\n"))
+            + $"        alife/general/alife_mutant_pop   = {game}\r\n        alife/general/alife_stalker_pop  = {game}\r\n";
+
+        File.WriteAllText(path, Options(["0.5", "1", "1.5", "2"], "0.5"));
+        GameSetup.FixPopulation(Target);
+        Assert.Equal(Options(["1", "1", "1", "1"], "1"), File.ReadAllText(path));
+
+        var mine = Options(["0.5", "1", "1.5", "3"], "0.5");
+        File.WriteAllText(path, mine);
+        GameSetup.FixPopulation(Target);
+        Assert.Equal(mine, File.ReadAllText(path));
+    }
+
     [Theory]
     [InlineData("GAMMA/../../evil.exe")]
     [InlineData("C:/Windows/evil.exe")]

@@ -113,7 +113,6 @@ public abstract class JobForm : Form
 public sealed class InstallForm : JobForm
 {
     private readonly TextBox _source, _target, _name;
-    private readonly CheckBox _repair;
     private readonly Button _play = new() { Text = "Play" };
 
     public InstallForm() : base("Stalker Light installer")
@@ -121,25 +120,24 @@ public sealed class InstallForm : JobForm
         _source = FolderRow("Game copy", "");
         _target = FolderRow("Install to", @"C:\StalkerLight");
         _name = TextRow("Player name", "");
-        _repair = Input(new CheckBox { Text = "Check every file and fix damaged ones (slower)", AutoSize = true });
-        WideRow(_repair);
         var install = Input(new Button { Text = "Install or update" });
-        install.Click += async (_, _) => await InstallAsync();
+        install.Click += async (_, _) => await InstallAsync(repair: false);
+        var fix = Input(new Button { Text = "Fix damaged files" });
+        fix.Click += async (_, _) => await InstallAsync(repair: true);
         _play.Click += (_, _) =>
         {
             try { GameSetup.Play(_target.Text.Trim()); }
             catch (Exception ex) { Say("The game didn't start: " + ex.Message); }
         };
         _target.TextChanged += (_, _) => AfterJob();
-        FinishLayout(install, Input(_play));
+        FinishLayout(install, Input(_play), fix);
         Say("Choose the folder that holds the game copy, then press Install.");
         AfterJob();
     }
 
-    private async Task InstallAsync()
+    private async Task InstallAsync(bool repair)
     {
         string source = _source.Text.Trim(), target = _target.Text.Trim(), name = _name.Text;
-        var repair = _repair.Checked;
         if (source.Length == 0) { Say("Choose the folder that holds the game copy first."); return; }
         if (LightInstaller.Problem(target) is { } problem) { Say(problem); return; }
         target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));

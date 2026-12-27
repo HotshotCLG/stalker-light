@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.Intrinsics.X86;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace StalkerLight;
 
@@ -24,6 +25,23 @@ public static class GameSetup
     {
         WriteOrganizer(root, profile);
         WriteUser(root, player);
+        FixPopulation(root);
+    }
+
+    // The first light copies had enemy numbers at half of what ROMEO uses. Settings are kept on update,
+    // so they are put right here, but only when all eight are still exactly as they came.
+    public static void FixPopulation(string root)
+    {
+        var path = Path.Combine(root, "GAMMA", "overwrite", "gamedata", "configs", "axr_options.ltx");
+        if (!File.Exists(path)) return;
+        var text = File.ReadAllText(path, Encoding.Latin1);
+        string[] old = ["0.5", "1", "1.5", "2"];
+        var pages = new Regex(@"(?m)^(\s*mp_settings/mps_p([1-4])/(?:stalker|mutant)_pop\s*= )([0-9.]+)");
+        var found = pages.Matches(text);
+        if (found.Count != 8 || found.Any(m => m.Groups[3].Value != old[m.Groups[2].Value[0] - '1'])) return;
+        text = pages.Replace(text, m => m.Groups[1].Value + "1");
+        text = Regex.Replace(text, @"(?m)^(\s*alife/general/alife_(?:stalker|mutant)_pop\s*= )[0-9.]+", m => m.Groups[1].Value + "1");
+        File.WriteAllText(path, text, Encoding.Latin1);
     }
 
     internal static void WriteOrganizer(string root, string profile)

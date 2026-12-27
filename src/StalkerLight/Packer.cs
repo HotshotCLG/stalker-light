@@ -112,6 +112,10 @@ public sealed class Packer(string source, string output, TextureSize size, Actio
             else enabled.Add(name);
         }
         if (enabled.Count == 0) throw new LightException("No mods are switched on in the Romeo profile.");
+        // The light copy has no add-on choices, so it must leave with everything Romeo Ops Launcher sets up.
+        bool Has(string file) => enabled.Any(name => File.Exists(Path.Combine(folder, name, file.Replace('/', Path.DirectorySeparatorChar))));
+        if (Has("gamedata/scripts/mp_settings.script") && !Has("gamedata/configs/text/eng/ui_st_mp_settings_redone.xml"))
+            throw new LightException("Your install is missing the Multiplayer Settings update. Open Romeo Ops Launcher, go to Add-ons and press Update next to Multiplayer Settings. Then try again.");
 
         // The first line has the highest priority, so the first copy of a file is the one the game loads.
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
