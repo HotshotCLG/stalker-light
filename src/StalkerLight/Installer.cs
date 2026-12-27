@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace StalkerLight;
 
-/// <summary>Where packs come from. A download source can be added without touching the installer.</summary>
+/// <summary>Where packs come from: a folder or a private link.</summary>
 public interface IPackSource
 {
     Task<byte[]> ReadManifestAsync(CancellationToken token);
@@ -31,10 +31,13 @@ public sealed class FolderSource(string folder) : IPackSource
     }
 }
 
-public sealed record InstallSummary(string Version, int FilesWritten, int PacksUsed, int FilesRemoved);
+public sealed record InstallSummary(string Version, string Profile, int FilesWritten, int PacksUsed, int FilesRemoved);
 
 public sealed partial class LightInstaller(IPackSource source, string target, Action<Progress> report)
 {
+    /// <summary>A pack that is still downloading. It is kept when the installer stops, so it can carry on.</summary>
+    public const string PartialEnding = ".part";
+
     /// <summary>What this program has put in the folder, so it never deletes anything else.</summary>
     private sealed record State(Dictionary<string, string> Files, string Version);
 
@@ -72,7 +75,7 @@ public sealed partial class LightInstaller(IPackSource source, string target, Ac
         Directory.CreateDirectory(Own);
         state ??= new State(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), "");
         Save(state);
-        ClearTemp();
+        ClearTemp(keepPartial: true);
 
         var needed = new List<FileEntry>();
         for (var i = 0; i < manifest.Files.Count; i++)
@@ -89,13 +92,21 @@ public sealed partial class LightInstaller(IPackSource source, string target, Ac
 
         long total = Math.Max(1, work.Sum(w => w.Pack.Size)), done = 0;
         var start = repair ? 0.3 : 0;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         for (var i = 0; i < work.Count; i++)
         {
             var (pack, files) = work[i];
             var label = $"Installing part {i + 1} of {work.Count}";
             void Step(double part) => report(new(label, start + (0.98 - start) * (done + part * pack.Size) / total));
             Step(0);
-            var (path, temporary) = await source.FetchAsync(pack, Temp, got => Step(0.5 * got / Math.Max(1, pack.Size)), token).ConfigureAwait(false);
+            void Received(long got)
+            {
+                var part = 0.5 * got / Math.Max(1, pack.Size);
+                var share = (done + part * pack.Size) / total;
+                var left = clock.Elapsed.TotalSeconds < 30 || share < 0.005 ? "" : ", about " + Minutes(clock.Elapsed * ((1 - share) / share)) + " left";
+                report(new($"Downloading: {Packer.Gb(done + got)} of {Packer.Gb(total)}{left}", start + (0.98 - start) * share));
+            }
+            var (path, temporary) = await source.FetchAsync(pack, Temp, Received, token).ConfigureAwait(false);
             try
             {
                 if (new FileInfo(path).Length != pack.Size || await Manifest.HashFileAsync(path, token).ConfigureAwait(false) != pack.Hash)
@@ -131,9 +142,9 @@ public sealed partial class LightInstaller(IPackSource source, string target, Ac
             if (Directory.Exists(shaders)) Directory.Delete(shaders, true);
         }
         Save(state with { Version = manifest.Version });
-        ClearTemp();
+        ClearTemp(keepPartial: false);
         report(new("Done.", 1));
-        return new InstallSummary(manifest.Version, needed.Count, work.Count, removed.Count);
+        return new InstallSummary(manifest.Version, manifest.Profile, needed.Count, work.Count, removed.Count);
     }
 
     private async Task<bool> CurrentAsync(FileEntry file, State state, bool repair, CancellationToken token)
@@ -214,10 +225,17 @@ public sealed partial class LightInstaller(IPackSource source, string target, Ac
         if (!CreateHardLink(@"\\?\" + path, @"\\?\" + existing, IntPtr.Zero)) File.Copy(existing, path);
     }
 
-    private void ClearTemp()
+    private static string Minutes(TimeSpan time)
     {
-        if (Directory.Exists(Temp)) Directory.Delete(Temp, true);
+        var minutes = Math.Max(1, (int)Math.Ceiling(time.TotalMinutes));
+        return minutes < 60 ? minutes + " min" : $"{minutes / 60} h {minutes % 60} min";
+    }
+
+    private void ClearTemp(bool keepPartial)
+    {
         Directory.CreateDirectory(Temp);
+        foreach (var file in Directory.EnumerateFiles(Temp).ToList())
+            if (!keepPartial || !file.EndsWith(PartialEnding, StringComparison.OrdinalIgnoreCase)) File.Delete(file);
     }
 
     private State? Load()

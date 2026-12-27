@@ -117,9 +117,10 @@ public sealed class InstallForm : JobForm
 
     public InstallForm() : base("Stalker Light installer")
     {
-        _source = FolderRow("Game copy", "");
-        _target = FolderRow("Install to", @"C:\StalkerLight");
-        _name = TextRow("Player name", "");
+        var last = Remembered.Load();
+        _source = TextRow("Game link", last.Link);
+        _target = FolderRow("Install to", last.Target);
+        _name = TextRow("Player name", last.Name);
         var install = Input(new Button { Text = "Install or update" });
         install.Click += async (_, _) => await InstallAsync(repair: false);
         var fix = Input(new Button { Text = "Fix damaged files" });
@@ -131,27 +132,37 @@ public sealed class InstallForm : JobForm
         };
         _target.TextChanged += (_, _) => AfterJob();
         FinishLayout(install, Input(_play), fix);
-        Say("Choose the folder that holds the game copy, then press Install.");
+        Say("Paste the game link you were sent, type your player name and press Install.");
         AfterJob();
     }
 
     private async Task InstallAsync(bool repair)
     {
         string source = _source.Text.Trim(), target = _target.Text.Trim(), name = _name.Text;
-        if (source.Length == 0) { Say("Choose the folder that holds the game copy first."); return; }
+        if (source.Length == 0) { Say("Paste the game link you were sent first."); return; }
         if (LightInstaller.Problem(target) is { } problem) { Say(problem); return; }
         target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
         await RunJobAsync(async token =>
         {
-            var from = new FolderSource(source);
+            // A folder works too, for testing a new copy before it is uploaded.
+            using var web = WebSource.LooksLikeLink(source) ? new WebSource(source) : null;
+            var from = web ?? (IPackSource)new FolderSource(source);
             var result = await new LightInstaller(from, target, Show).RunAsync(repair, token);
-            var profile = Manifest.Read(await from.ReadManifestAsync(token)).Profile;
-            GameSetup.Apply(target, profile, name);
+            GameSetup.Apply(target, result.Profile, name);
+            new Remembered(source, target, name).Save();
+            if (!GameSetup.HasRuntime()) Invoke(OfferRuntime);
             var ready = result.FilesWritten == 0 && result.FilesRemoved == 0 ? "You're up to date." : "Installed. The first start takes longer than usual.";
             try { Invoke(() => GameSetup.CreateShortcut(target)); }
             catch (Exception) { return ready + " The desktop shortcut couldn't be made, so use Play here."; }
             return ready + " Press Play, or use the Stalker Light shortcut on your desktop.";
         });
+    }
+
+    private void OfferRuntime()
+    {
+        const string text = "The game also needs Microsoft's Visual C++ Redistributable, which this PC doesn't have yet.\n\nOpen Microsoft's download now?";
+        if (MessageBox.Show(this, text, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+            GameSetup.OpenRuntimeDownload();
     }
 
     protected override void AfterJob()

@@ -14,6 +14,17 @@ public static class GameSetup
     public static string Organizer(string root) => Path.Combine(root, "GAMMA", "ModOrganizer.exe");
     public static bool Installed(string root) => File.Exists(Organizer(root)) && File.Exists(Path.Combine(root, "GAMMA", "ModOrganizer.ini"));
 
+    /// <summary>Mod Organizer and the game don't start without Microsoft's Visual C++ files.</summary>
+    public static bool HasRuntime()
+    {
+        using var machine = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64);
+        using var key = machine.OpenSubKey(@"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64");
+        return key?.GetValue("Installed") is 1;
+    }
+
+    public static void OpenRuntimeDownload() =>
+        Process.Start(new ProcessStartInfo("https://aka.ms/vs/17/release/vc_redist.x64.exe") { UseShellExecute = true });
+
     public static string CleanName(string typed)
     {
         var name = new string(typed.Where(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '_' or '-').ToArray()).Trim();
